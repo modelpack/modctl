@@ -47,6 +47,10 @@ const (
 	StorageTypeDistribution = "distribution"
 	// defaultMaxThreads is the default max threads of the storage.
 	defaultMaxThreads = 100
+	// repositoriesRootPath is the root path of the repositories in the distribution layout.
+	repositoriesRootPath = "/docker/registry/v2/repositories"
+	// blobsRootPath is the root path of the blobs in the distribution layout.
+	blobsRootPath = "/docker/registry/v2/blobs"
 )
 
 type storage struct {
@@ -77,6 +81,24 @@ func (s *storage) repository(ctx context.Context, repo string) (distribution.Rep
 	}
 
 	return s.store.Repository(ctx, named)
+}
+
+// exists checks whether all the paths exist in the storage.
+// The driver creates the layout roots on the first write, so a missing root
+// means that the storage has no content under it yet.
+func (s *storage) exists(ctx context.Context, paths ...string) (bool, error) {
+	for _, path := range paths {
+		if _, err := s.driver.Stat(ctx, path); err != nil {
+			var pathNotFound driver.PathNotFoundError
+			if errors.As(err, &pathNotFound) {
+				return false, nil
+			}
+
+			return false, err
+		}
+	}
+
+	return true, nil
 }
 
 // PullManifest pulls the manifest from the storage.
@@ -284,6 +306,11 @@ func (s *storage) StatManifest(ctx context.Context, repo, digest string) (bool, 
 
 // ListRepositories lists all the repositories in the storage.
 func (s *storage) ListRepositories(ctx context.Context) ([]string, error) {
+	// a fresh storage has no repositories root to enumerate.
+	if exists, err := s.exists(ctx, repositoriesRootPath); err != nil || !exists {
+		return nil, err
+	}
+
 	var repos []string
 	if err := s.store.(distribution.RepositoryEnumerator).Enumerate(ctx, func(name string) error {
 		repos = append(repos, name)
@@ -307,6 +334,12 @@ func (s *storage) ListTags(ctx context.Context, repo string) ([]string, error) {
 
 // PerformGC performs the garbage collection in the storage to free up the space.
 func (s *storage) PerformGC(ctx context.Context, dryRun, removeUntagged bool) error {
+	// the gc marks from the repositories root and sweeps the blobs root,
+	// there is nothing to collect when either of them is missing.
+	if exists, err := s.exists(ctx, repositoriesRootPath, blobsRootPath); err != nil || !exists {
+		return err
+	}
+
 	return registry.MarkAndSweep(ctx, s.driver, s.store, registry.GCOpts{
 		DryRun:         dryRun,
 		RemoveUntagged: removeUntagged,
@@ -315,6 +348,11 @@ func (s *storage) PerformGC(ctx context.Context, dryRun, removeUntagged bool) er
 
 // PerformPurgeUploads performs the purge uploads in the storage to free up the space.
 func (s *storage) PerformPurgeUploads(ctx context.Context, dryRun bool) error {
+	// a fresh storage has no repositories root to hold the uploads.
+	if exists, err := s.exists(ctx, repositoriesRootPath); err != nil || !exists {
+		return err
+	}
+
 	_, errs := registry.PurgeUploads(ctx, s.driver, time.Now(), !dryRun)
 	return errors.Join(errs...)
 }
