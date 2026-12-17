@@ -17,10 +17,14 @@
 package backend
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -31,7 +35,10 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	internalpb "github.com/modelpack/modctl/internal/pb"
+	"github.com/modelpack/modctl/pkg/backend/remote"
 	"github.com/modelpack/modctl/pkg/config"
+	"github.com/modelpack/modctl/pkg/iometrics"
 	storageMock "github.com/modelpack/modctl/test/mocks/storage"
 
 	"github.com/modelpack/modctl/test/helpers"
@@ -386,12 +393,17 @@ func TestIntegration_Pull_Idempotent(t *testing.T) {
 
 	reqCountAfterFirst := f.mr.RequestCount()
 
-	// Second pull: all blobs and manifest exist locally.
+	// Second pull: all blobs and manifest exist locally, and the tag refers
+	// to the manifest.
+	manifestRaw, err := json.Marshal(f.manifest)
+	require.NoError(t, err)
 	s2 := storageMock.NewStorage(t)
 	s2.On("StatBlob", mock.Anything, mock.Anything, mock.Anything).
 		Return(true, nil)
 	s2.On("StatManifest", mock.Anything, mock.Anything, mock.Anything).
 		Return(true, nil)
+	s2.On("PullManifest", mock.Anything, mock.Anything, "latest").
+		Return(manifestRaw, godigest.FromBytes(manifestRaw).String(), nil)
 	f.backend.store = s2
 
 	err = f.backend.Pull(context.Background(), f.target, f.cfg)
@@ -471,4 +483,185 @@ func TestIntegration_Pull_ConcurrentLayers_AllStored(t *testing.T) {
 
 	// 5 layers + 1 config = 6
 	assert.Equal(t, int32(blobCount+1), pushCount.Load(), "all blobs should be pushed to storage")
+}
+
+// --------------------------------------------------------------------------
+// Manifest exists locally, but the tag does not refer to it (issue #483)
+// --------------------------------------------------------------------------
+
+// useValidManifest registers a manifest with a schema version in the mock
+// registry. The real storage rejects a manifest that has no schema version.
+func useValidManifest(t *testing.T, f *pullTestFixture, layers []ocispec.Descriptor) string {
+	t.Helper()
+	f.manifest.SchemaVersion = 2
+	f.manifest.Layers = layers
+	f.mr.AddManifest("test/model:latest", f.manifest)
+	addManifestWithDigestKey(t, f.mr, "test/model", f.manifest)
+
+	manifestRaw, err := json.Marshal(f.manifest)
+	require.NoError(t, err)
+	return godigest.FromBytes(manifestRaw).String()
+}
+
+// TestIntegration_Pull_AfterRemove_RecreatesTag runs pull -> rm -> pull -> rm
+// against the real storage. "rm <tag>" removes only the tag and leaves the
+// manifest in the storage, so the second pull must create the tag again.
+func TestIntegration_Pull_AfterRemove_RecreatesTag(t *testing.T) {
+	f := newPullTestFixture(t, 2)
+	defer f.mr.Close()
+	manifestDigest := useValidManifest(t, f, f.manifest.Layers)
+
+	// Use the real storage: the bug is in the state that rm leaves on disk.
+	b, err := New(t.TempDir())
+	require.NoError(t, err)
+
+	ctx := context.Background()
+	for round := 1; round <= 2; round++ {
+		require.NoError(t, b.Pull(ctx, f.target, f.cfg), "pull %d", round)
+
+		artifacts, err := b.List(ctx)
+		require.NoError(t, err)
+		require.Len(t, artifacts, 1, "pull %d must create the tag", round)
+		assert.Equal(t, "latest", artifacts[0].Tag)
+		assert.Equal(t, manifestDigest, artifacts[0].Digest)
+
+		_, err = b.Remove(ctx, f.target)
+		require.NoError(t, err, "rm %d", round)
+
+		artifacts, err = b.List(ctx)
+		require.NoError(t, err)
+		require.Empty(t, artifacts, "rm %d must remove the tag", round)
+	}
+}
+
+// TestIntegration_Pull_MovedTag_UpdatesLocalTag moves the remote tag from
+// manifest A to manifest B and back to A. On the last pull, manifest A exists
+// in the real storage while the local tag refers to manifest B, so the pull
+// must move the local tag back to manifest A.
+func TestIntegration_Pull_MovedTag_UpdatesLocalTag(t *testing.T) {
+	f := newPullTestFixture(t, 2)
+	defer f.mr.Close()
+	layers := f.manifest.Layers
+
+	b, err := New(t.TempDir())
+	require.NoError(t, err)
+
+	ctx := context.Background()
+	for i, manifestLayers := range [][]ocispec.Descriptor{layers, layers[:1], layers} {
+		manifestDigest := useValidManifest(t, f, manifestLayers)
+		require.NoError(t, b.Pull(ctx, f.target, f.cfg), "pull %d", i+1)
+
+		artifacts, err := b.List(ctx)
+		require.NoError(t, err)
+		require.Len(t, artifacts, 1)
+		assert.Equal(t, manifestDigest, artifacts[0].Digest, "pull %d must tag the manifest", i+1)
+	}
+}
+
+// TestPullIfNotExist_Manifest covers the decision to skip or to store the
+// manifest. The registry serves the body without a Docker-Content-Digest
+// header, so only pullIfNotExist validates the digest of the body.
+func TestPullIfNotExist_Manifest(t *testing.T) {
+	const tag = "latest"
+	manifestRaw := []byte(`{"schemaVersion":2}`)
+	desc := ocispec.Descriptor{
+		MediaType: ocispec.MediaTypeImageManifest,
+		Digest:    godigest.FromBytes(manifestRaw),
+		Size:      int64(len(manifestRaw)),
+	}
+	// Same length as the manifest, so that only the digest is wrong.
+	corrupted := bytes.Repeat([]byte("X"), len(manifestRaw))
+	errTagUnknown := errors.New("unknown tag=latest")
+
+	tests := []struct {
+		name string
+		// served is the body that the registry returns for the manifest.
+		served []byte
+		// manifestExists is the result of StatManifest.
+		manifestExists bool
+		// tagDigest and tagErr are the result of the tag lookup, which must
+		// run only if the manifest exists.
+		tagDigest string
+		tagErr    error
+		wantPush  bool
+		wantErr   string
+	}{
+		{
+			name:     "manifest does not exist",
+			served:   manifestRaw,
+			wantPush: true,
+		},
+		{
+			name:           "manifest exists and the tag refers to it",
+			served:         manifestRaw,
+			manifestExists: true,
+			tagDigest:      desc.Digest.String(),
+		},
+		{
+			name:           "manifest exists and the tag does not exist",
+			served:         manifestRaw,
+			manifestExists: true,
+			tagErr:         errTagUnknown,
+			wantPush:       true,
+		},
+		{
+			name:           "manifest exists and the tag refers to another manifest",
+			served:         manifestRaw,
+			manifestExists: true,
+			tagDigest:      godigest.FromString("another manifest").String(),
+			wantPush:       true,
+		},
+		{
+			name:    "corrupted manifest is not stored",
+			served:  corrupted,
+			wantErr: "failed to validate the digest of the manifest",
+		},
+		{
+			name:           "corrupted manifest is not stored if the tag does not exist",
+			served:         corrupted,
+			manifestExists: true,
+			tagErr:         errTagUnknown,
+			wantErr:        "failed to validate the digest of the manifest",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", ocispec.MediaTypeImageManifest)
+				_, _ = w.Write(tt.served)
+			}
+			srv := httptest.NewServer(http.HandlerFunc(handler))
+			defer srv.Close()
+
+			repo := srv.Listener.Addr().String() + "/test/model"
+			src, err := remote.New(repo, remote.WithPlainHTTP(true))
+			require.NoError(t, err)
+
+			// The mock fails the test on a call that has no expectation, and
+			// on an expectation that has no call.
+			s := storageMock.NewStorage(t)
+			s.On("StatManifest", mock.Anything, repo, desc.Digest.String()).
+				Return(tt.manifestExists, nil).Once()
+			if tt.manifestExists {
+				s.On("PullManifest", mock.Anything, repo, tag).
+					Return(nil, tt.tagDigest, tt.tagErr).Once()
+			}
+			if tt.wantPush {
+				s.On("PushManifest", mock.Anything, repo, tag, manifestRaw).
+					Return(desc.Digest.String(), nil).Once()
+			}
+
+			ctx := context.Background()
+			pb := internalpb.NewProgressBar(io.Discard)
+			defer pb.Stop()
+			tracker := iometrics.NewTracker("pull")
+			err = pullIfNotExist(ctx, pb, "Pulling manifest", src, s, desc, repo, tag, tracker)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
 }
