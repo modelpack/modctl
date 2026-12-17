@@ -38,8 +38,8 @@ func (t *tar) Type() string {
 }
 
 // Encode tars the target file into a reader.
-func (t *tar) Encode(targetFilePath, workDirPath string) (io.Reader, error) {
-	return archiver.Tar(targetFilePath, workDirPath)
+func (t *tar) Encode(targetFilePath, workDirPath, destPath string) (io.Reader, error) {
+	return archiver.Tar(targetFilePath, workDirPath, destPath)
 }
 
 // Decode reads the input reader and decodes the data into the output path.

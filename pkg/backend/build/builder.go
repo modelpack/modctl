@@ -156,12 +156,22 @@ func (ab *abstractBuilder) BuildLayer(ctx context.Context, mediaType, workDir, p
 	logrus.Debugf("builder: starting build layer for file %s", relPath)
 
 	// Encode the content by codec depends on the media type.
-	reader, err := codec.Encode(path, workDirPath)
+	// The destination path, if any, is also the path of the file in the
+	// encoded layer. It must be the same as the filepath annotation.
+	reader, err := codec.Encode(path, workDirPath, destPath)
 	if err != nil {
 		return ocispec.Descriptor{}, fmt.Errorf("failed to encode file: %w", err)
 	}
 
-	reader, digest, size, err := ab.computeDigestAndSize(ctx, mediaType, path, workDirPath, info, reader, codec,
+	reader, digest, size, err := ab.computeDigestAndSize(
+		ctx,
+		mediaType,
+		path,
+		workDirPath,
+		destPath,
+		info,
+		reader,
+		codec,
 		func(size int64, r io.Reader) io.Reader {
 			return hooks.OnHash(relPath, size, r)
 		},
@@ -223,7 +233,14 @@ func (ab *abstractBuilder) BuildManifest(ctx context.Context, layers []ocispec.D
 
 // computeDigestAndSize computes the digest and size for the encoded content, using cache if available.
 // The onHash callback wraps the reader with progress tracking before hashing.
-func (ab *abstractBuilder) computeDigestAndSize(ctx context.Context, mediaType, path, workDirPath string, info os.FileInfo, reader io.Reader, codec pkgcodec.Codec, onHash func(size int64, r io.Reader) io.Reader) (io.Reader, string, int64, error) {
+func (ab *abstractBuilder) computeDigestAndSize(
+	ctx context.Context,
+	mediaType, path, workDirPath, destPath string,
+	info os.FileInfo,
+	reader io.Reader,
+	codec pkgcodec.Codec,
+	onHash func(size int64, r io.Reader) io.Reader,
+) (io.Reader, string, int64, error) {
 	// Try to retrieve valid digest from cache for raw model weights.
 	if mediaType == modelspec.MediaTypeModelWeightRaw {
 		if digest, size, ok := ab.retrieveCache(ctx, path, info); ok {
@@ -249,7 +266,7 @@ func (ab *abstractBuilder) computeDigestAndSize(ctx context.Context, mediaType, 
 	logrus.Infof("builder: calculated digest for file %s [digest: %s]", path, digest)
 
 	// Reset reader for subsequent use.
-	reader, err = resetReader(reader, path, workDirPath, codec)
+	reader, err = resetReader(reader, path, workDirPath, destPath, codec)
 	if err != nil {
 		return reader, "", 0, err
 	}
@@ -355,7 +372,11 @@ func BuildModelConfig(modelConfig *buildconfig.Model, layers []ocispec.Descripto
 }
 
 // resetReader resets the reader to the beginning or re-encodes if not seekable.
-func resetReader(reader io.Reader, path, workDirPath string, codec pkgcodec.Codec) (io.Reader, error) {
+func resetReader(
+	reader io.Reader,
+	path, workDirPath, destPath string,
+	codec pkgcodec.Codec,
+) (io.Reader, error) {
 	if seeker, ok := reader.(io.ReadSeeker); ok {
 		logrus.Debugf("builder: seeking reader to beginning for file %s", path)
 		if _, err := seeker.Seek(0, io.SeekStart); err != nil {
@@ -365,7 +386,7 @@ func resetReader(reader io.Reader, path, workDirPath string, codec pkgcodec.Code
 	}
 
 	logrus.Debugf("builder: reader not seekable, re-encoding file %s", path)
-	return codec.Encode(path, workDirPath)
+	return codec.Encode(path, workDirPath, destPath)
 }
 
 // addFileMetadata adds file metadata to the descriptor.

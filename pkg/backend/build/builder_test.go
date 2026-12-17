@@ -17,8 +17,12 @@
 package build
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -134,16 +138,24 @@ type recordingStrategy struct {
 	mediaType string
 	relPath   string
 	destPath  string
+	digest    string
 	size      int64
 	gotReader bool
+	data      []byte
 }
 
-func (r *recordingStrategy) OutputLayer(_ context.Context, mediaType, relPath, destPath, _ string, size int64, reader io.Reader, _ hooks.Hooks) (ocispec.Descriptor, error) {
+func (r *recordingStrategy) OutputLayer(
+	_ context.Context,
+	mediaType, relPath, destPath, digest string,
+	size int64,
+	reader io.Reader,
+	_ hooks.Hooks,
+) (ocispec.Descriptor, error) {
 	r.called = true
-	r.mediaType, r.relPath, r.destPath, r.size = mediaType, relPath, destPath, size
+	r.mediaType, r.relPath, r.destPath, r.digest, r.size = mediaType, relPath, destPath, digest, size
 	r.gotReader = reader != nil
 	if reader != nil {
-		_, _ = io.Copy(io.Discard, reader)
+		r.data, _ = io.ReadAll(reader)
 	}
 	return r.desc, r.err
 }
@@ -178,6 +190,36 @@ func (s *BuilderTestSuite) TestBuildLayer() {
 		s.Equal(expectedDesc.MediaType, desc.MediaType)
 		s.Equal(expectedDesc.Digest, desc.Digest)
 		s.Equal(expectedDesc.Size, desc.Size)
+	})
+
+	s.Run("tar layer stores the file under the destination path", func() {
+		strategy := &recordingStrategy{OutputStrategy: s.mockOutputStrategy}
+		s.builder.strategy = strategy
+		defer func() {
+			s.builder.strategy = s.mockOutputStrategy
+		}()
+
+		_, err := s.builder.BuildLayer(
+			context.Background(),
+			"test/media-type.tar",
+			s.tempDir,
+			s.tempFile,
+			"docs/test-file.txt",
+			hooks.NewHooks(),
+		)
+		s.Require().NoError(err)
+		s.Equal("test-file.txt", strategy.relPath)
+		s.Equal("docs/test-file.txt", strategy.destPath)
+
+		// The extraction of a tar layer uses the tar header and ignores the
+		// filepath annotation, so the header must contain the destination path.
+		header, err := tar.NewReader(bytes.NewReader(strategy.data)).Next()
+		s.Require().NoError(err)
+		s.Equal("docs/test-file.txt", header.Name)
+
+		// The digest is calculated on a first encoding and the output uses a
+		// second one. Both must use the same path.
+		s.Equal(fmt.Sprintf("sha256:%x", sha256.Sum256(strategy.data)), strategy.digest)
 	})
 
 	s.Run("file not found", func() {
@@ -346,11 +388,19 @@ func (s *BuilderTestSuite) TestComputeDigestAndSize_CallsOnHash() {
 		return r
 	}
 
-	reader, err := codec.Encode(filePath, s.tempDir)
+	reader, err := codec.Encode(filePath, s.tempDir, "")
 	s.Require().NoError(err)
 
 	_, digest, size, err := s.builder.computeDigestAndSize(
-		context.Background(), "test/media-type.raw", filePath, s.tempDir, info, reader, codec, onHash,
+		context.Background(),
+		"test/media-type.raw",
+		filePath,
+		s.tempDir,
+		"",
+		info,
+		reader,
+		codec,
+		onHash,
 	)
 
 	s.NoError(err)
@@ -378,11 +428,19 @@ func (s *BuilderTestSuite) TestComputeDigestAndSize_OnHashWrapsReader() {
 		return &countingReader{reader: r, count: &bytesRead}
 	}
 
-	reader, err := codec.Encode(filePath, s.tempDir)
+	reader, err := codec.Encode(filePath, s.tempDir, "")
 	s.Require().NoError(err)
 
 	_, digest, size, err := s.builder.computeDigestAndSize(
-		context.Background(), "test/media-type.raw", filePath, s.tempDir, info, reader, codec, onHash,
+		context.Background(),
+		"test/media-type.raw",
+		filePath,
+		s.tempDir,
+		"",
+		info,
+		reader,
+		codec,
+		onHash,
 	)
 
 	s.NoError(err)
@@ -408,7 +466,15 @@ func (s *BuilderTestSuite) TestComputeDigestAndSize_ReaderFails() {
 	failReader := &failingReader{err: errors.New("read error")}
 
 	_, _, _, err = s.builder.computeDigestAndSize(
-		context.Background(), "test/media-type.raw", filePath, s.tempDir, info, failReader, codec, onHash,
+		context.Background(),
+		"test/media-type.raw",
+		filePath,
+		s.tempDir,
+		"",
+		info,
+		failReader,
+		codec,
+		onHash,
 	)
 	s.Error(err)
 	s.Contains(err.Error(), "read error")

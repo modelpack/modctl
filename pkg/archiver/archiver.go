@@ -28,7 +28,9 @@ import (
 // Tar creates a tar archive of the specified path (file or directory)
 // and returns the content as a stream. For individual files, it preserves
 // the directory structure relative to the working directory.
-func Tar(srcPath string, workDir string) (io.Reader, error) {
+// If destPath is not empty, the file is stored in the archive under destPath
+// instead. destPath is supported only for an individual file.
+func Tar(srcPath string, workDir string, destPath string) (io.Reader, error) {
 	pr, pw := io.Pipe()
 
 	go func() {
@@ -44,6 +46,12 @@ func Tar(srcPath string, workDir string) (io.Reader, error) {
 
 		// Handle directories and files differently.
 		if info.IsDir() {
+			if destPath != "" {
+				err := fmt.Errorf("destination path is not supported for directory %s", srcPath)
+				pw.CloseWithError(err)
+				return
+			}
+
 			// For directories, walk through and add all files/subdirs.
 			err = filepath.Walk(srcPath, func(path string, info os.FileInfo, err error) error {
 				if err != nil {
@@ -103,14 +111,20 @@ func Tar(srcPath string, workDir string) (io.Reader, error) {
 
 			// Use relative path as the header name to preserve directory structure
 			// This keeps the directory structure as part of the file path in the tar.
-			relPath, err := filepath.Rel(workDir, srcPath)
+			name, err := filepath.Rel(workDir, srcPath)
 			if err != nil {
 				pw.CloseWithError(fmt.Errorf("failed to get relative path: %w", err))
 				return
 			}
 
-			// Use the relative path (including directories) as the header name.
-			header.Name = relPath
+			// The destination path overrides the relative path, so that the file
+			// is extracted to the same path that the layer annotation records.
+			if destPath != "" {
+				name = destPath
+			}
+
+			// Use the path (including directories) as the header name.
+			header.Name = name
 			if err := tw.WriteHeader(header); err != nil {
 				pw.CloseWithError(fmt.Errorf("failed to write header: %w", err))
 				return

@@ -43,7 +43,7 @@ func TestRawEncodeDecode(t *testing.T) {
 	r := newRaw()
 
 	// Encode: should return a reader with the file's content.
-	reader, err := r.Encode(srcPath, dir)
+	reader, err := r.Encode(srcPath, dir, "")
 	require.NoError(t, err)
 	if c, ok := reader.(io.Closer); ok {
 		t.Cleanup(func() { _ = c.Close() })
@@ -76,7 +76,7 @@ func TestRawEncodeEmpty(t *testing.T) {
 
 	r := newRaw()
 
-	reader, err := r.Encode(srcPath, dir)
+	reader, err := r.Encode(srcPath, dir, "")
 	require.NoError(t, err)
 	if c, ok := reader.(io.Closer); ok {
 		t.Cleanup(func() { _ = c.Close() })
@@ -119,7 +119,7 @@ func TestTarArchiveSingleFile(t *testing.T) {
 
 	c := newTar()
 
-	reader, err := c.Encode(filePath, srcDir)
+	reader, err := c.Encode(filePath, srcDir, "")
 	require.NoError(t, err)
 	if c, ok := reader.(io.Closer); ok {
 		t.Cleanup(func() { _ = c.Close() })
@@ -141,6 +141,37 @@ func TestTarArchiveSingleFile(t *testing.T) {
 	assert.Equal(t, content, extracted)
 }
 
+func TestTarEncodeDestPath(t *testing.T) {
+	t.Parallel()
+	srcDir := t.TempDir()
+	content := []byte("attached file content")
+
+	filePath := filepath.Join(srcDir, "notes", "file.txt")
+	require.NoError(t, os.MkdirAll(filepath.Dir(filePath), 0o755))
+	require.NoError(t, os.WriteFile(filePath, content, 0o644))
+
+	c := newTar()
+
+	reader, err := c.Encode(filePath, srcDir, "docs/file.txt")
+	require.NoError(t, err)
+
+	tarData, err := io.ReadAll(reader)
+	require.NoError(t, err)
+
+	// Decode ignores the file path argument and uses the tar header, so the
+	// header must contain the destination path.
+	extractDir := t.TempDir()
+	err = c.Decode(extractDir, "docs/file.txt", bytes.NewReader(tarData), ocispec.Descriptor{})
+	require.NoError(t, err)
+
+	extracted, err := os.ReadFile(filepath.Join(extractDir, "docs", "file.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, content, extracted)
+
+	_, err = os.Stat(filepath.Join(extractDir, "notes", "file.txt"))
+	assert.True(t, os.IsNotExist(err), "the file must not be extracted to the source path")
+}
+
 func TestTarArchiveMultipleFiles(t *testing.T) {
 	t.Parallel()
 	srcDir := t.TempDir()
@@ -160,7 +191,7 @@ func TestTarArchiveMultipleFiles(t *testing.T) {
 	c := newTar()
 
 	// Archive the entire directory.
-	reader, err := c.Encode(srcDir, filepath.Dir(srcDir))
+	reader, err := c.Encode(srcDir, filepath.Dir(srcDir), "")
 	require.NoError(t, err)
 	if c, ok := reader.(io.Closer); ok {
 		t.Cleanup(func() { _ = c.Close() })
@@ -196,7 +227,7 @@ func TestTarExtractRoundtrip(t *testing.T) {
 	c := newTar()
 
 	// Encode.
-	reader, err := c.Encode(filepath.Join(srcDir, "data.bin"), srcDir)
+	reader, err := c.Encode(filepath.Join(srcDir, "data.bin"), srcDir, "")
 	require.NoError(t, err)
 	if c, ok := reader.(io.Closer); ok {
 		t.Cleanup(func() { _ = c.Close() })
