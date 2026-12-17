@@ -486,6 +486,15 @@ const (
 	MaxTotalWorkspaceSize   int64 = 32 * humanize.TByte  // 32TB - maximum total workspace size
 )
 
+// HasKnownFileType reports whether the name alone identifies the file type,
+// before InferFileType falls back to the file size.
+func HasKnownFileType(filename string) bool {
+	return IsFileType(filename, ConfigFilePatterns) ||
+		IsFileType(filename, ModelFilePatterns) ||
+		IsFileType(filename, CodeFilePatterns) ||
+		IsFileType(filename, DocFilePatterns)
+}
+
 // IsFileType checks if the filename matches any of the given patterns
 func IsFileType(filename string, patterns []string) bool {
 	// Convert filename to lowercase for case-insensitive comparison

@@ -312,6 +312,12 @@ func (b *backend) getProcessor(destDir, filepath string, rawMediaType bool) (pro
 	}
 
 	fileType := modelfile.InferFileType(filepath, info.Size())
+	// The name did not identify the file, so read the start of it: a small
+	// file that holds a JSON document is a config, not code. A name that does
+	// identify the file is left alone, so an extension stays authoritative.
+	if !modelfile.HasKnownFileType(filepath) && modelfile.LooksLikeJSONFile(filepath) {
+		fileType = modelfile.FileTypeConfig
+	}
 
 	var mediaType string
 	switch fileType {
