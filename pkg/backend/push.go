@@ -83,7 +83,7 @@ func (b *backend) Push(ctx context.Context, target string, cfg *config.Push) err
 
 	// copy the layers.
 	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(cfg.Concurrency)
+	g.SetLimit(concurrencyLimit(cfg.Concurrency, config.NewPush().Concurrency))
 
 	logrus.Infof("push: pushing %d layers for %s", len(manifest.Layers), target)
 	for _, layer := range manifest.Layers {

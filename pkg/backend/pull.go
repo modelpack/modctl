@@ -112,7 +112,7 @@ func (b *backend) Pull(ctx context.Context, target string, cfg *config.Pull) err
 	// copy the layers.
 	dst := b.store
 	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(cfg.Concurrency)
+	g.SetLimit(concurrencyLimit(cfg.Concurrency, config.NewPull().Concurrency))
 
 	var fn func(desc ocispec.Descriptor) error
 	if cfg.ExtractFromRemote {

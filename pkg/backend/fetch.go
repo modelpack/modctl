@@ -111,7 +111,7 @@ func (b *backend) Fetch(ctx context.Context, target string, cfg *config.Fetch) e
 	tracker := iometrics.NewTracker("fetch")
 
 	g, ctx := errgroup.WithContext(ctx)
-	g.SetLimit(cfg.Concurrency)
+	g.SetLimit(concurrencyLimit(cfg.Concurrency, config.NewFetch().Concurrency))
 
 	logrus.Infof("fetch: fetching %d matched layers", len(layers))
 	for _, layer := range layers {
