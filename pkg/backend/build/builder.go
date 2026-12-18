@@ -66,6 +66,8 @@ type Builder interface {
 
 type OutputStrategy interface {
 	// OutputLayer outputs the layer blob to the storage (local or remote).
+	// OutputLayer does not always read the reader to the end, and it does not
+	// close the reader. The caller must close the reader.
 	OutputLayer(ctx context.Context, mediaType, relPath, destPath, digest string, size int64, reader io.Reader, hooks hooks.Hooks) (ocispec.Descriptor, error)
 
 	// OutputConfig outputs the config blob to the storage (local or remote).
@@ -162,6 +164,10 @@ func (ab *abstractBuilder) BuildLayer(ctx context.Context, mediaType, workDir, p
 	if err != nil {
 		return ocispec.Descriptor{}, fmt.Errorf("failed to encode file: %w", err)
 	}
+	// The builder owns the encoded reader and closes it on each return path.
+	// If the output does not read the reader to the end, the open file and
+	// the goroutine of the tar codec stay alive until the reader is closed.
+	defer func() { closeReader(reader) }()
 
 	reader, digest, size, err := ab.computeDigestAndSize(
 		ctx,
@@ -380,13 +386,32 @@ func resetReader(
 	if seeker, ok := reader.(io.ReadSeeker); ok {
 		logrus.Debugf("builder: seeking reader to beginning for file %s", path)
 		if _, err := seeker.Seek(0, io.SeekStart); err != nil {
+			closeReader(reader)
 			return nil, fmt.Errorf("failed to seek reader: %w", err)
 		}
 		return reader, nil
 	}
 
+	// The caller gets a new reader, so close the reader that is replaced.
+	closeReader(reader)
+
 	logrus.Debugf("builder: reader not seekable, re-encoding file %s", path)
 	return codec.Encode(path, workDirPath, destPath)
+}
+
+// closeReader closes the reader if it has a Close method. The reader of the
+// raw codec is an open file. The reader of the tar codec is a pipe, and the
+// goroutine that writes to the pipe stops only when the pipe is read to the
+// end or closed.
+func closeReader(reader io.Reader) {
+	closer, ok := reader.(io.Closer)
+	if !ok {
+		return
+	}
+
+	if err := closer.Close(); err != nil {
+		logrus.Debugf("builder: failed to close reader: %s", err)
+	}
 }
 
 // addFileMetadata adds file metadata to the descriptor.

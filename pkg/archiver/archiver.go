@@ -30,7 +30,10 @@ import (
 // the directory structure relative to the working directory.
 // If destPath is not empty, the file is stored in the archive under destPath
 // instead. destPath is supported only for an individual file.
-func Tar(srcPath string, workDir string, destPath string) (io.Reader, error) {
+// The caller must close the returned reader. If the caller closes the reader
+// before the end of the stream, the goroutine that writes the archive stops
+// and closes the source file.
+func Tar(srcPath string, workDir string, destPath string) (io.ReadCloser, error) {
 	pr, pw := io.Pipe()
 
 	go func() {
