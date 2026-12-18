@@ -125,7 +125,7 @@ func (b *backend) fetchByDragonfly(ctx context.Context, target string, cfg *conf
 
 	// Process layers concurrently.
 	g, ctx := errgroup.WithContext(ctx)
-	g.SetLimit(cfg.Concurrency)
+	g.SetLimit(concurrencyLimit(cfg.Concurrency, config.NewFetch().Concurrency))
 
 	logrus.Infof("fetch: fetching %d matched layers via dragonfly", len(layers))
 	for _, layer := range layers {
