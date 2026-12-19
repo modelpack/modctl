@@ -313,8 +313,13 @@ func (s *storage) PerformGC(ctx context.Context, dryRun, removeUntagged bool) er
 	})
 }
 
+// uploadPurgeGracePeriod protects active, in-progress uploads from being deleted
+// by a concurrent `modctl prune` run.
+const uploadPurgeGracePeriod = 24 * time.Hour
+
 // PerformPurgeUploads performs the purge uploads in the storage to free up the space.
 func (s *storage) PerformPurgeUploads(ctx context.Context, dryRun bool) error {
-	_, errs := registry.PurgeUploads(ctx, s.driver, time.Now(), !dryRun)
+	cutoff := time.Now().Add(-uploadPurgeGracePeriod)
+	_, errs := registry.PurgeUploads(ctx, s.driver, cutoff, !dryRun)
 	return errors.Join(errs...)
 }
