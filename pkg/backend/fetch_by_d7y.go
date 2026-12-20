@@ -226,16 +226,22 @@ func downloadAndExtractFetchLayer(ctx context.Context, pb *internalpb.ProgressBa
 		},
 	}
 
+	// Stop the download if the Dragonfly daemon sends no response for the
+	// stall timeout. Without this, a daemon that does not answer blocks Recv
+	// forever.
+	ctx, watchdog := newStallWatchdog(ctx, dragonflyStallTimeout)
+	defer watchdog.stop()
+
 	stream, err := client.DownloadTask(ctx, request)
 	if err != nil {
-		return fmt.Errorf("failed to download layer: %w", err)
+		return fmt.Errorf("failed to download layer: %w", watchdog.cause(err))
 	}
 
 	// Process stream responses.
 	for {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return watchdog.cause(ctx.Err())
 		default:
 		}
 
@@ -245,9 +251,12 @@ func downloadAndExtractFetchLayer(ctx context.Context, pb *internalpb.ProgressBa
 		}
 
 		if err != nil {
+			err = watchdog.cause(err)
 			pb.Abort(desc.Digest.String(), err)
 			return fmt.Errorf("failed to receive response: %w", err)
 		}
+
+		watchdog.progress()
 
 		switch taskResp := resp.Response.(type) {
 		case *dfdaemon.DownloadTaskResponse_DownloadTaskStartedResponse:
