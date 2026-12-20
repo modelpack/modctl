@@ -17,18 +17,26 @@
 package huggingface
 
 import (
+	"context"
+	"errors"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const (
 	huggingFaceBaseURL = "https://huggingface.co"
 )
+
+// whoamiTimeout is the longest time that modctl waits for the `whoami` command
+// of the HuggingFace CLI.
+//
+// It is a variable so that a test can set a shorter time.
+var whoamiTimeout = 30 * time.Second
 
 // parseModelURL parses a HuggingFace model URL and extracts the owner and repository name
 func parseModelURL(modelURL string) (owner, repo string, err error) {
@@ -112,16 +120,41 @@ func checkHuggingFaceAuth() error {
 	// Try using whoami command with available CLI tool
 	for _, cli := range []string{"hf", "huggingface-cli"} {
 		if path, err := exec.LookPath(cli); err == nil {
-			cmd := exec.Command(path, "whoami")
-			cmd.Stdout = io.Discard
-			cmd.Stderr = io.Discard
-			if err := cmd.Run(); err == nil {
+			err := runWhoami(path)
+			if err == nil {
 				return nil
+			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				// Do not try the next CLI tool. It would use the same time again.
+				return fmt.Errorf(
+					"the command %q did not finish in %s. Set HF_TOKEN to skip this check",
+					cli+" whoami", whoamiTimeout,
+				)
 			}
 		}
 	}
 
 	return fmt.Errorf("not authenticated with HuggingFace. Please run: hf auth login")
+}
+
+// runWhoami runs the `whoami` command of the HuggingFace CLI tool at path. If
+// the command does not end before whoamiTimeout, runWhoami stops the command
+// and returns context.DeadlineExceeded.
+func runWhoami(path string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), whoamiTimeout)
+	defer cancel()
+
+	// Stdout and Stderr stay nil, so the command writes to the null device.
+	// With an io.Writer, Run also waits for each child process of the command
+	// that keeps the output open, and the time limit has no effect.
+	err := exec.CommandContext(ctx, path, "whoami").Run()
+	if err != nil && ctx.Err() != nil {
+		// Run returns the exit status of the stopped command, not the error
+		// of the context.
+		return ctx.Err()
+	}
+
+	return err
 }
 
 // getToken retrieves the HuggingFace token from environment or token file
