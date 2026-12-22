@@ -28,6 +28,13 @@ import (
 // Tag creates a new tag that refers to the source model artifact.
 func (b *backend) Tag(ctx context.Context, source, target string) error {
 	logrus.Infof("tag: tagging %s as %s", source, target)
+
+	unlock, err := b.lockStorage(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
 	srcRef, err := ParseReference(source)
 	if err != nil {
 		return fmt.Errorf("failed to parse source: %w", err)
