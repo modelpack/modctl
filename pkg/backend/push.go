@@ -41,6 +41,13 @@ import (
 // Push pushes the image to the registry.
 func (b *backend) Push(ctx context.Context, target string, cfg *config.Push) error {
 	logrus.Infof("push: pushing artifact %s", target)
+
+	unlock, err := b.lockStorage(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
 	// parse the repository and tag from the target.
 	ref, err := ParseReference(target)
 	if err != nil {

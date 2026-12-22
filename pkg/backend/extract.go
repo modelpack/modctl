@@ -43,6 +43,13 @@ const (
 // Extract extracts the model artifact.
 func (b *backend) Extract(ctx context.Context, target string, cfg *config.Extract) error {
 	logrus.Infof("extract: extracting artifact %s", target)
+
+	unlock, err := b.lockStorage(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
 	// parse the repository and tag from the target.
 	ref, err := ParseReference(target)
 	if err != nil {
