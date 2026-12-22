@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseModelURL(t *testing.T) {
@@ -427,4 +428,85 @@ func TestGetToken(t *testing.T) {
 			t.Errorf("getToken() error = %q, want error containing 'token not found'", err.Error())
 		}
 	})
+}
+
+// useFakeHFCLI makes script the only `hf` command in PATH. It also removes
+// each HuggingFace token from the environment of the test.
+func useFakeHFCLI(t *testing.T, script string) {
+	t.Helper()
+
+	t.Setenv("HF_TOKEN", "")
+	t.Setenv("HF_HOME", "")
+	t.Setenv("HOME", t.TempDir())
+
+	binDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(binDir, "hf"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+}
+
+// checkAuthWithDeadline returns the result of checkHuggingFaceAuth. It fails
+// the test if checkHuggingFaceAuth does not return in 10 seconds.
+func checkAuthWithDeadline(t *testing.T) error {
+	t.Helper()
+
+	done := make(chan error, 1)
+	go func() { done <- checkHuggingFaceAuth() }()
+
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(10 * time.Second):
+		t.Fatal("checkHuggingFaceAuth() did not return in 10s")
+		return nil
+	}
+}
+
+// requireAuthError fails the test if err is nil or does not contain want.
+func requireAuthError(t *testing.T, err error, want string) {
+	t.Helper()
+
+	if err == nil {
+		t.Fatal("checkHuggingFaceAuth() returned nil, want error")
+	}
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("checkHuggingFaceAuth() error = %q, want error containing %q", err, want)
+	}
+}
+
+func TestCheckHuggingFaceAuthWhoami(t *testing.T) {
+	t.Run("whoami succeeds", func(t *testing.T) {
+		useFakeHFCLI(t, "#!/bin/sh\nexit 0\n")
+
+		if err := checkAuthWithDeadline(t); err != nil {
+			t.Errorf("checkHuggingFaceAuth() returned error %v, want nil", err)
+		}
+	})
+
+	t.Run("whoami fails", func(t *testing.T) {
+		useFakeHFCLI(t, "#!/bin/sh\nexit 1\n")
+
+		requireAuthError(t, checkAuthWithDeadline(t), "not authenticated")
+	})
+
+	// The scripts use /bin/sleep because PATH contains only the fake CLI.
+	hangingScripts := map[string]string{
+		"whoami does not return": "#!/bin/sh\nexec /bin/sleep 15\n",
+		// The shell stops at the time limit. Its child process continues and
+		// keeps the output of the command open.
+		"child process of whoami does not return": "#!/bin/sh\n/bin/sleep 15 &\nwait\n",
+	}
+	for name, script := range hangingScripts {
+		t.Run(name, func(t *testing.T) {
+			useFakeHFCLI(t, script)
+
+			previous := whoamiTimeout
+			whoamiTimeout = 300 * time.Millisecond
+			t.Cleanup(func() { whoamiTimeout = previous })
+
+			want := `the command "hf whoami" did not finish in 300ms`
+			requireAuthError(t, checkAuthWithDeadline(t), want)
+		})
+	}
 }
