@@ -269,12 +269,9 @@ func (mf *modelfile) generateByWorkspace(config *configmodelfile.GenerateConfig)
 		return err
 	}
 
-	// Walk the path and get the files.
-	if err := filepath.Walk(mf.workspace, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-
+	// Walk the path and get the files. The walk follows symbolic links, as
+	// the build does when it reads a file.
+	if err := walkWorkspace(mf.workspace, func(path string, info os.FileInfo) error {
 		filename := info.Name()
 
 		// Get relative path from the base directory.
