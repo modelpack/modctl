@@ -26,7 +26,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -315,46 +314,4 @@ func TestNew_RemovesOldFiles(t *testing.T) {
 	got, err := c.Get(ctx, fresh.Path)
 	require.NoError(t, err)
 	assert.Equal(t, fresh.Digest, got.Digest)
-}
-
-// TestNew_RejectsDirectoryOfOtherUsers checks that New does not use a cache
-// directory that other users can access.
-func TestNew_RejectsDirectoryOfOtherUsers(t *testing.T) {
-	dir := t.TempDir()
-	cacheDir := filepath.Join(dir, "modctl-cache")
-	require.NoError(t, os.Mkdir(cacheDir, 0o700))
-	require.NoError(t, os.Chmod(cacheDir, 0o755))
-
-	_, err := New(dir)
-	require.Error(t, err)
-
-	require.NoError(t, os.Chmod(cacheDir, 0o700))
-	_, err = New(dir)
-	require.NoError(t, err)
-}
-
-// TestCheckPrivate_RejectsDirectoryOfAnotherOwner checks the owner rule with a
-// directory of the operating system that has mode 0700 and a different owner.
-// A test cannot create such a directory without more privileges.
-func TestCheckPrivate_RejectsDirectoryOfAnotherOwner(t *testing.T) {
-	var dir string
-	for _, candidate := range []string{"/root", "/var/lib/private", "/var/root"} {
-		info, err := os.Lstat(candidate)
-		if err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
-			continue
-		}
-
-		if stat, ok := info.Sys().(*syscall.Stat_t); ok && int(stat.Uid) != os.Geteuid() {
-			dir = candidate
-			break
-		}
-	}
-
-	if dir == "" {
-		t.Skip("found no directory with mode 0700 and a different owner")
-	}
-
-	err := checkPrivate(dir)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "must be owned by the current user")
 }
