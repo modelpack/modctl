@@ -66,6 +66,8 @@ type Builder interface {
 
 type OutputStrategy interface {
 	// OutputLayer outputs the layer blob to the storage (local or remote).
+	// OutputLayer does not always read the reader to the end, and it does not
+	// close the reader. The caller must close the reader.
 	OutputLayer(ctx context.Context, mediaType, relPath, destPath, digest string, size int64, reader io.Reader, hooks hooks.Hooks) (ocispec.Descriptor, error)
 
 	// OutputConfig outputs the config blob to the storage (local or remote).
@@ -156,12 +158,26 @@ func (ab *abstractBuilder) BuildLayer(ctx context.Context, mediaType, workDir, p
 	logrus.Debugf("builder: starting build layer for file %s", relPath)
 
 	// Encode the content by codec depends on the media type.
-	reader, err := codec.Encode(path, workDirPath)
+	// The destination path, if any, is also the path of the file in the
+	// encoded layer. It must be the same as the filepath annotation.
+	reader, err := codec.Encode(path, workDirPath, destPath)
 	if err != nil {
 		return ocispec.Descriptor{}, fmt.Errorf("failed to encode file: %w", err)
 	}
+	// The builder owns the encoded reader and closes it on each return path.
+	// If the output does not read the reader to the end, the open file and
+	// the goroutine of the tar codec stay alive until the reader is closed.
+	defer func() { closeReader(reader) }()
 
-	reader, digest, size, err := ab.computeDigestAndSize(ctx, mediaType, path, workDirPath, info, reader, codec,
+	reader, digest, size, err := ab.computeDigestAndSize(
+		ctx,
+		mediaType,
+		path,
+		workDirPath,
+		destPath,
+		info,
+		reader,
+		codec,
 		func(size int64, r io.Reader) io.Reader {
 			return hooks.OnHash(relPath, size, r)
 		},
@@ -223,7 +239,14 @@ func (ab *abstractBuilder) BuildManifest(ctx context.Context, layers []ocispec.D
 
 // computeDigestAndSize computes the digest and size for the encoded content, using cache if available.
 // The onHash callback wraps the reader with progress tracking before hashing.
-func (ab *abstractBuilder) computeDigestAndSize(ctx context.Context, mediaType, path, workDirPath string, info os.FileInfo, reader io.Reader, codec pkgcodec.Codec, onHash func(size int64, r io.Reader) io.Reader) (io.Reader, string, int64, error) {
+func (ab *abstractBuilder) computeDigestAndSize(
+	ctx context.Context,
+	mediaType, path, workDirPath, destPath string,
+	info os.FileInfo,
+	reader io.Reader,
+	codec pkgcodec.Codec,
+	onHash func(size int64, r io.Reader) io.Reader,
+) (io.Reader, string, int64, error) {
 	// Try to retrieve valid digest from cache for raw model weights.
 	if mediaType == modelspec.MediaTypeModelWeightRaw {
 		if digest, size, ok := ab.retrieveCache(ctx, path, info); ok {
@@ -249,7 +272,7 @@ func (ab *abstractBuilder) computeDigestAndSize(ctx context.Context, mediaType, 
 	logrus.Infof("builder: calculated digest for file %s [digest: %s]", path, digest)
 
 	// Reset reader for subsequent use.
-	reader, err = resetReader(reader, path, workDirPath, codec)
+	reader, err = resetReader(reader, path, workDirPath, destPath, codec)
 	if err != nil {
 		return reader, "", 0, err
 	}
@@ -355,17 +378,40 @@ func BuildModelConfig(modelConfig *buildconfig.Model, layers []ocispec.Descripto
 }
 
 // resetReader resets the reader to the beginning or re-encodes if not seekable.
-func resetReader(reader io.Reader, path, workDirPath string, codec pkgcodec.Codec) (io.Reader, error) {
+func resetReader(
+	reader io.Reader,
+	path, workDirPath, destPath string,
+	codec pkgcodec.Codec,
+) (io.Reader, error) {
 	if seeker, ok := reader.(io.ReadSeeker); ok {
 		logrus.Debugf("builder: seeking reader to beginning for file %s", path)
 		if _, err := seeker.Seek(0, io.SeekStart); err != nil {
+			closeReader(reader)
 			return nil, fmt.Errorf("failed to seek reader: %w", err)
 		}
 		return reader, nil
 	}
 
+	// The caller gets a new reader, so close the reader that is replaced.
+	closeReader(reader)
+
 	logrus.Debugf("builder: reader not seekable, re-encoding file %s", path)
-	return codec.Encode(path, workDirPath)
+	return codec.Encode(path, workDirPath, destPath)
+}
+
+// closeReader closes the reader if it has a Close method. The reader of the
+// raw codec is an open file. The reader of the tar codec is a pipe, and the
+// goroutine that writes to the pipe stops only when the pipe is read to the
+// end or closed.
+func closeReader(reader io.Reader) {
+	closer, ok := reader.(io.Closer)
+	if !ok {
+		return
+	}
+
+	if err := closer.Close(); err != nil {
+		logrus.Debugf("builder: failed to close reader: %s", err)
+	}
 }
 
 // addFileMetadata adds file metadata to the descriptor.
