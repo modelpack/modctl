@@ -39,6 +39,15 @@ Note that only basic glob syntax (`*`, `?`, `[]`) is supported; advanced feature
 $ modctl modelfile generate . --exclude 'checkpoint-*'
 ```
 
+The command follows the symbolic links in the workspace:
+
+- For a link to a file, the Modelfile contains the path of the link.
+- For a link to a directory, the Modelfile contains the files below the path of the link.
+- A link without a target, and a link to a directory that contains the link, are skipped with a warning.
+
+The model artifact stores a copy of each file that a link points to. It does not store the link.
+If you do not want these copies, exclude the link with `--exclude`.
+
 ### Build
 
 Build the model artifact you need to prepare a Modelfile describe your expected layout of the model artifact in your model repo.
