@@ -461,21 +461,13 @@ const (
 // then falls back to a size-based heuristic for unrecognized files:
 // >128MB -> FileTypeModel, otherwise -> FileTypeCode.
 func InferFileType(filename string, fileSize int64) FileType {
-	switch {
-	case IsFileType(filename, ConfigFilePatterns):
-		return FileTypeConfig
-	case IsFileType(filename, ModelFilePatterns):
-		return FileTypeModel
-	case IsFileType(filename, CodeFilePatterns):
-		return FileTypeCode
-	case IsFileType(filename, DocFilePatterns):
-		return FileTypeDoc
-	default:
-		if SizeShouldBeWeightFile(fileSize) {
-			return FileTypeModel
-		}
-		return FileTypeCode
+	if fileType, ok := FileTypeFromName(filename); ok {
+		return fileType
 	}
+	if SizeShouldBeWeightFile(fileSize) {
+		return FileTypeModel
+	}
+	return FileTypeCode
 }
 
 const (
@@ -486,13 +478,31 @@ const (
 	MaxTotalWorkspaceSize   int64 = 32 * humanize.TByte  // 32TB - maximum total workspace size
 )
 
+// FileTypeFromName returns the type the file name alone identifies.
+//
+// It is the one place the four pattern lists are consulted, so InferFileType,
+// HasKnownFileType and the content fallback cannot drift apart: a pattern added
+// here applies to every caller.
+func FileTypeFromName(filename string) (FileType, bool) {
+	switch {
+	case IsFileType(filename, ConfigFilePatterns):
+		return FileTypeConfig, true
+	case IsFileType(filename, ModelFilePatterns):
+		return FileTypeModel, true
+	case IsFileType(filename, CodeFilePatterns):
+		return FileTypeCode, true
+	case IsFileType(filename, DocFilePatterns):
+		return FileTypeDoc, true
+	default:
+		return FileTypeCode, false
+	}
+}
+
 // HasKnownFileType reports whether the name alone identifies the file type,
 // before InferFileType falls back to the file size.
 func HasKnownFileType(filename string) bool {
-	return IsFileType(filename, ConfigFilePatterns) ||
-		IsFileType(filename, ModelFilePatterns) ||
-		IsFileType(filename, CodeFilePatterns) ||
-		IsFileType(filename, DocFilePatterns)
+	_, ok := FileTypeFromName(filename)
+	return ok
 }
 
 // IsFileType checks if the filename matches any of the given patterns
