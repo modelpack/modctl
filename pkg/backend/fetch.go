@@ -76,28 +76,10 @@ func (b *backend) Fetch(ctx context.Context, target string, cfg *config.Fetch) e
 
 	logrus.Debugf("fetch: loaded manifest for target %s [manifest: %+v]", target, manifest)
 
-	layers := []ocispec.Descriptor{}
 	// filter the layers by patterns.
-	for _, layer := range manifest.Layers {
-		for _, pattern := range cfg.Patterns {
-			if anno := layer.Annotations; anno != nil {
-				path := anno[modelspec.AnnotationFilepath]
-				if path == "" {
-					path = anno[legacymodelspec.AnnotationFilepath]
-				}
-				// Use doublestar.PathMatch for pattern matching to support ** recursive matching
-				// PathMatch uses the system's native path separator (like filepath.Match) while
-				// also supporting recursive patterns like **/*.json
-				matched, err := doublestar.PathMatch(pattern, path)
-				if err != nil {
-					return fmt.Errorf("failed to match pattern: %w", err)
-				}
-
-				if matched {
-					layers = append(layers, layer)
-				}
-			}
-		}
+	layers, err := matchLayers(manifest.Layers, cfg.Patterns)
+	if err != nil {
+		return err
 	}
 
 	if len(layers) == 0 {
@@ -149,4 +131,44 @@ func (b *backend) Fetch(ctx context.Context, target string, cfg *config.Fetch) e
 	tracker.Summary()
 	logrus.Infof("fetch: fetched %d layers", len(layers))
 	return nil
+}
+
+// matchLayers returns the layers whose file path matches one or more of the
+// patterns. The result has each layer only once, also when the file path
+// matches more than one pattern.
+func matchLayers(layers []ocispec.Descriptor, patterns []string) ([]ocispec.Descriptor, error) {
+	matchedLayers := []ocispec.Descriptor{}
+	for _, layer := range layers {
+		anno := layer.Annotations
+		if anno == nil {
+			continue
+		}
+
+		path := anno[modelspec.AnnotationFilepath]
+		if path == "" {
+			path = anno[legacymodelspec.AnnotationFilepath]
+		}
+
+		// Check each pattern, so that an invalid pattern always gives an error.
+		layerMatched := false
+		for _, pattern := range patterns {
+			// Use doublestar.PathMatch for pattern matching to support ** recursive matching
+			// PathMatch uses the system's native path separator (like filepath.Match) while
+			// also supporting recursive patterns like **/*.json
+			matched, err := doublestar.PathMatch(pattern, path)
+			if err != nil {
+				return nil, fmt.Errorf("failed to match pattern: %w", err)
+			}
+
+			if matched {
+				layerMatched = true
+			}
+		}
+
+		if layerMatched {
+			matchedLayers = append(matchedLayers, layer)
+		}
+	}
+
+	return matchedLayers, nil
 }
