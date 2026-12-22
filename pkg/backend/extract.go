@@ -69,7 +69,7 @@ func (b *backend) Extract(ctx context.Context, target string, cfg *config.Extrac
 // exportModelArtifact exports the target model artifact to the output directory, which will open the artifact and extract to restore the original repo structure.
 func exportModelArtifact(ctx context.Context, store storage.Storage, manifest ocispec.Manifest, repo string, cfg *config.Extract) error {
 	g, ctx := errgroup.WithContext(ctx)
-	g.SetLimit(cfg.Concurrency)
+	g.SetLimit(concurrencyLimit(cfg.Concurrency, config.NewExtract().Concurrency))
 
 	logrus.Infof("extract: extracting %d layers for %s", len(manifest.Layers), repo)
 	for _, layer := range manifest.Layers {
