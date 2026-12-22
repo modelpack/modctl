@@ -183,7 +183,13 @@ func (r *raw) Decode(outputDir, filePath string, reader io.Reader, desc ocispec.
 	// Store size and digest in xattrs after successful write.
 	// Ignore errors as xattrs might not be supported on all filesystems.
 	if err := r.storeFileMetadata(fullPath, desc); err != nil {
-		logrus.Errorf("codec: failed to store file metadata for %s: %s", fullPath, err)
+		if errors.Is(err, errors.ErrUnsupported) {
+			// Expected on platforms or filesystems without xattr support, so
+			// avoid logging an error for every extracted file.
+			logrus.Debugf("codec: skipped storing file metadata for %s: %s", fullPath, err)
+		} else {
+			logrus.Errorf("codec: failed to store file metadata for %s: %s", fullPath, err)
+		}
 	}
 
 	return nil
