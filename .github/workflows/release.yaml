@@ -34,7 +34,7 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5    # v7.1.0
       with:
-        go-version: '1.25' # Adjust to your Go version
+        go-version: '1.26' # Adjust to your Go version
 
     - name: Install dependencies
       run: go mod download
