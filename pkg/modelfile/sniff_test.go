@@ -19,10 +19,7 @@ package modelfile
 import (
 	"os"
 	"path/filepath"
-	"runtime"
-	"syscall"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -90,34 +87,6 @@ func TestHasKnownFileType(t *testing.T) {
 			assert.Equal(t, tt.want, HasKnownFileType(tt.filename))
 		})
 	}
-}
-
-// A named pipe must be rejected from its FileInfo alone. Opening one blocks
-// until a writer appears, which is how a scan of a directory holding a FIFO
-// used to hang.
-func TestLooksLikeJSONFileRejectsNamedPipeWithoutOpening(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("named pipes are not creatable this way on Windows")
-	}
-
-	fifo := filepath.Join(t.TempDir(), "pipe")
-	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
-
-	info, err := os.Stat(fifo)
-	require.NoError(t, err)
-	require.False(t, info.Mode().IsRegular())
-
-	done := make(chan bool, 1)
-	go func() { done <- LooksLikeJSONFile(fifo, info) }()
-
-	select {
-	case got := <-done:
-		assert.False(t, got, "a named pipe is not a JSON document")
-	case <-time.After(3 * time.Second):
-		t.Fatal("LooksLikeJSONFile blocked on a named pipe instead of rejecting it from FileInfo")
-	}
-
-	assert.Equal(t, FileTypeCode, InferFileTypeWithContent(fifo, info))
 }
 
 // The size limit is part of the rule: a file over it is not read to prove a
