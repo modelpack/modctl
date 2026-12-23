@@ -98,6 +98,62 @@ func TestGetProcessor(t *testing.T) {
 	}
 }
 
+func TestGetProcessorContentSniffing(t *testing.T) {
+	b := &backend{store: &mockstore.Storage{}}
+
+	tempDir := t.TempDir()
+
+	tests := []struct {
+		name     string
+		filename string
+		content  string
+		wantType string
+	}{
+		{
+			name:     "extensionless json object is a config",
+			filename: "params",
+			content:  `{"hidden_size": 768, "num_layers": 12}`,
+			wantType: "modelConfigProcessor",
+		},
+		{
+			name:     "extensionless json array is a config",
+			filename: "special_tokens",
+			content:  `["<s>", "</s>", "<pad>"]`,
+			wantType: "modelConfigProcessor",
+		},
+		{
+			name:     "extensionless plain text stays code",
+			filename: "notes",
+			content:  "run the exporter first\n",
+			wantType: "codeProcessor",
+		},
+		{
+			name:     "extensionless python stays code",
+			filename: "runner",
+			content:  "def main():\n    pass\n",
+			wantType: "codeProcessor",
+		},
+		{
+			name:     "known extension stays authoritative",
+			filename: "script.py",
+			content:  `{"hidden_size": 768}`,
+			wantType: "codeProcessor",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fp := filepath.Join(tempDir, tt.filename)
+			require.NoError(t, os.WriteFile(fp, []byte(tt.content), 0o600))
+
+			proc, err := b.getProcessor("", fp, false)
+			assert.NoError(t, err)
+			assert.NotNil(t, proc)
+			assert.Contains(t, fmt.Sprintf("%T", proc), tt.wantType)
+		})
+	}
+}
+
 func TestGetProcessorFileNotFound(t *testing.T) {
 	b := &backend{store: &mockstore.Storage{}}
 
