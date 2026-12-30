@@ -523,6 +523,12 @@ func (mf *modelfile) generateByModelConfig() error {
 
 		var config map[string]interface{}
 		if err := json.Unmarshal(data, &config); err == nil {
+			// Newer transformers versions write dtype instead of torch_dtype. Normalize it
+			// per file, so that a later file still overrides an earlier one with either key.
+			if dtype, ok := config["dtype"].(string); ok && dtype != "" {
+				config["torch_dtype"] = dtype
+			}
+
 			for k, v := range config {
 				modelConfig[k] = v
 			}
@@ -709,7 +715,7 @@ func (mf *modelfile) Content() []byte {
 	content += mf.writeField("Model family (Generated from model_type in config.json)", modefilecommand.FAMILY, mf.family)
 	content += mf.writeField("Model format", modefilecommand.FORMAT, mf.format)
 	content += mf.writeField("Model paramsize", modefilecommand.PARAMSIZE, mf.paramsize)
-	content += mf.writeField("Model precision (Generated from torch_dtype in config.json)", modefilecommand.PRECISION, mf.precision)
+	content += mf.writeField("Model precision (Generated from dtype or torch_dtype in config.json)", modefilecommand.PRECISION, mf.precision)
 	content += mf.writeField("Model quantization", modefilecommand.QUANTIZATION, mf.quantization)
 
 	// Add multi-value commands.

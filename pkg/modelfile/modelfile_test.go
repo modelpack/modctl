@@ -1641,6 +1641,27 @@ func TestGenerateByModelConfig(t *testing.T) {
 			expectError:       false,
 		},
 		{
+			name: "config.json with dtype only",
+			configFiles: map[string]map[string]interface{}{
+				"config.json": {
+					"dtype": "bfloat16",
+				},
+			},
+			expectedPrecision: "bfloat16",
+			expectError:       false,
+		},
+		{
+			name: "dtype takes precedence over torch_dtype",
+			configFiles: map[string]map[string]interface{}{
+				"config.json": {
+					"dtype":       "bfloat16",
+					"torch_dtype": "float32",
+				},
+			},
+			expectedPrecision: "bfloat16",
+			expectError:       false,
+		},
+		{
 			name: "generation_config.json overrides config.json",
 			configFiles: map[string]map[string]interface{}{
 				"config.json": {
@@ -1654,6 +1675,57 @@ func TestGenerateByModelConfig(t *testing.T) {
 			},
 			expectedFamily:    "gpt2",
 			expectedPrecision: "float32",
+			expectError:       false,
+		},
+		{
+			name: "non-string dtype falls back to torch_dtype",
+			configFiles: map[string]map[string]interface{}{
+				"config.json": {
+					"dtype":       nil,
+					"torch_dtype": "float16",
+				},
+			},
+			expectedPrecision: "float16",
+			expectError:       false,
+		},
+		{
+			name: "torch_dtype in generation_config.json overrides dtype in config.json",
+			configFiles: map[string]map[string]interface{}{
+				"config.json": {
+					"dtype": "bfloat16",
+				},
+				"generation_config.json": {
+					"torch_dtype": "float32",
+				},
+			},
+			expectedPrecision: "float32",
+			expectError:       false,
+		},
+		{
+			name: "dtype in generation_config.json overrides torch_dtype in config.json",
+			configFiles: map[string]map[string]interface{}{
+				"config.json": {
+					"torch_dtype": "float32",
+				},
+				"generation_config.json": {
+					"dtype": "bfloat16",
+				},
+			},
+			expectedPrecision: "bfloat16",
+			expectError:       false,
+		},
+		{
+			name: "generation_config.json without precision keeps dtype from config.json",
+			configFiles: map[string]map[string]interface{}{
+				"config.json": {
+					"dtype": "bfloat16",
+				},
+				"generation_config.json": {
+					"transformers_version": "4.57.1",
+				},
+			},
+			expectedArch:      "transformer",
+			expectedPrecision: "bfloat16",
 			expectError:       false,
 		},
 		{
