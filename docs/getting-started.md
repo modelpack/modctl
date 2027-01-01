@@ -203,3 +203,7 @@ Finally, you can use `prune` command to remove all unnecessary blobs to free up 
 ```shell
 $ modctl prune
 ```
+
+`prune` needs the storage directory for itself.
+If a different `modctl` command uses the storage directory, `prune` stops immediately with an error.
+Run `prune` again after that command completes.

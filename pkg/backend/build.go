@@ -48,6 +48,16 @@ const (
 // Build builds the user materials into the model artifact which follows the Model Spec.
 func (b *backend) Build(ctx context.Context, modelfilePath, workDir, target string, cfg *config.Build) error {
 	logrus.Infof("build: building artifact %s", target)
+
+	// The remote output does not use the storage directory.
+	if !cfg.OutputRemote {
+		unlock, err := b.lockStorageCreateDir(ctx)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
+
 	// parse the repo name and tag name from target.
 	ref, err := ParseReference(target)
 	if err != nil {

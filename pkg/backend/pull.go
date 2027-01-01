@@ -54,6 +54,15 @@ func (b *backend) Pull(ctx context.Context, target string, cfg *config.Pull) err
 		return b.pullByDragonfly(ctx, target, cfg)
 	}
 
+	// The extraction from the remote does not write to the storage directory.
+	if !cfg.ExtractFromRemote {
+		unlock, err := b.lockStorageCreateDir(ctx)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
+
 	// parse the repository and tag from the target.
 	ref, err := ParseReference(target)
 	if err != nil {

@@ -27,6 +27,13 @@ import (
 // the blobs may still be used by other manifests, so should use prune to remove the unused blobs.
 func (b *backend) Remove(ctx context.Context, target string) (string, error) {
 	logrus.Infof("remove: removing target %s", target)
+
+	unlock, err := b.lockStorage(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+
 	ref, err := ParseReference(target)
 	if err != nil {
 		return "", fmt.Errorf("failed to parse target: %w", err)

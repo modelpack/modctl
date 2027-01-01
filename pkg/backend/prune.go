@@ -27,6 +27,14 @@ import (
 func (b *backend) Prune(ctx context.Context, dryRun, removeUntagged bool) error {
 	logrus.Infof("prune: pruning unused blobs")
 
+	// Prune removes each blob that no manifest refers to. An operation that
+	// is in progress has such blobs, so prune must be the only operation.
+	unlock, err := b.lockStorageForPrune()
+	if err != nil {
+		return fmt.Errorf("failed to prune: %w", err)
+	}
+	defer unlock()
+
 	if err := b.store.PerformGC(ctx, dryRun, removeUntagged); err != nil {
 		return fmt.Errorf("faile to perform gc: %w", err)
 	}

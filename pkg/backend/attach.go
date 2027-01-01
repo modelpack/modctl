@@ -63,6 +63,16 @@ var (
 // Attach attaches user materials into the model artifact which follows the Model Spec.
 func (b *backend) Attach(ctx context.Context, filepath string, cfg *config.Attach) error {
 	logrus.Infof("attach: attaching file %s", filepath)
+
+	// The remote output does not use the storage directory.
+	if !cfg.OutputRemote {
+		unlock, err := b.lockStorage(ctx)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
+
 	srcManifest, err := b.getManifest(ctx, cfg.Source, cfg.OutputRemote, cfg.PlainHTTP, cfg.Insecure)
 	if err != nil {
 		return fmt.Errorf("failed to get source manifest: %w", err)

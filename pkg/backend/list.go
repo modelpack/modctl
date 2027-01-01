@@ -45,6 +45,13 @@ type ModelArtifact struct {
 // List lists all the model artifacts.
 func (b *backend) List(ctx context.Context) ([]*ModelArtifact, error) {
 	logrus.Infof("list: listing model artifacts")
+
+	unlock, err := b.lockStorage(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+
 	modelArtifacts := []*ModelArtifact{}
 
 	// list all the repositories.

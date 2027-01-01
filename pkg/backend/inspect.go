@@ -71,6 +71,16 @@ type InspectedModelArtifactLayer struct {
 // Inspect inspects the target from the storage.
 func (b *backend) Inspect(ctx context.Context, target string, cfg *config.Inspect) (any, error) {
 	logrus.Infof("inspect: inspecting target %s", target)
+
+	// The remote inspection does not use the storage directory.
+	if !cfg.Remote {
+		unlock, err := b.lockStorage(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+	}
+
 	_, err := ParseReference(target)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse target: %w", err)
