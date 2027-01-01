@@ -101,7 +101,7 @@ func (b *backend) pullByDragonfly(ctx context.Context, target string, cfg *confi
 
 	// Process layers concurrently.
 	g, ctx := errgroup.WithContext(ctx)
-	g.SetLimit(cfg.Concurrency)
+	g.SetLimit(concurrencyLimit(cfg.Concurrency, config.NewPull().Concurrency))
 
 	logrus.Infof("pull: pulling %d layers via dragonfly", len(manifest.Layers))
 	for _, layer := range manifest.Layers {
