@@ -260,7 +260,21 @@ func pullIfNotExist(ctx context.Context, pb *internalpb.ProgressBar, prompt stri
 			return err
 		}
 
+		// The manifest can exist while the tag does not refer to it: "rm <tag>"
+		// removes only the tag, and other tags can refer to the same manifest.
+		// Skip the manifest only if the tag already refers to it. Otherwise,
+		// store the manifest again, which creates the tag or moves it.
+		tagged := false
 		if exist {
+			_, tagDigest, err := dst.PullManifest(ctx, repo, tag)
+			tagged = err == nil && tagDigest == desc.Digest.String()
+			logrus.Debugf(
+				"pull: manifest %s exists [tag: %s, tag digest: %q, err: %v]",
+				desc.Digest, tag, tagDigest, err,
+			)
+		}
+
+		if tagged {
 			pb.Complete(desc.Digest.String(), fmt.Sprintf("%s %s", internalpb.NormalizePrompt("Skipped blob"), desc.Digest.String()))
 			return nil
 		}
@@ -272,11 +286,24 @@ func pullIfNotExist(ctx context.Context, pb *internalpb.ProgressBar, prompt stri
 			return err
 		}
 
+		// Validate the digest before the manifest is stored, so that the tag
+		// never refers to a manifest that fails the validation.
+		if err := validateDigest(desc.Digest.String(), hash.Sum(nil)); err != nil {
+			err = fmt.Errorf(
+				"failed to validate the digest of the manifest %s, err: %w",
+				desc.Digest.String(), err,
+			)
+			pb.Abort(desc.Digest.String(), err)
+			return err
+		}
+
 		if _, err := dst.PushManifest(ctx, repo, tag, body); err != nil {
 			err = fmt.Errorf("failed to store manifest %s, err: %w", desc.Digest.String(), err)
 			pb.Abort(desc.Digest.String(), err)
 			return err
 		}
+
+		return nil
 	} else {
 		exist, err := dst.StatBlob(ctx, repo, desc.Digest.String())
 		if err != nil {
