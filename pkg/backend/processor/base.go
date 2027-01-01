@@ -101,6 +101,22 @@ func (b *base) Process(ctx context.Context, builder build.Builder, workDir strin
 
 	sort.Strings(matchedPaths)
 
+	// A path that is not a file gives the same error on each attempt to build
+	// the layer. Return the error here, so that the retry does not delay it.
+	for _, path := range matchedPaths {
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, fmt.Errorf("failed to check %s file %s: %w", b.name, path, err)
+		}
+
+		if info.IsDir() {
+			return nil, fmt.Errorf(
+				"%s file %s is a directory and not supported yet, list its files in the Modelfile",
+				b.name, path,
+			)
+		}
+	}
+
 	logrus.Infof("processor: matched %s files [count: %d]", b.name, len(matchedPaths))
 
 	var (
