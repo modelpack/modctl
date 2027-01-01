@@ -27,6 +27,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote/credentials"
 	"oras.land/oras-go/v2/registry/remote/retry"
 
+	modctlremote "github.com/modelpack/modctl/pkg/backend/remote"
 	"github.com/modelpack/modctl/pkg/config"
 )
 
@@ -45,11 +46,11 @@ func (b *backend) Login(ctx context.Context, registry, username, password string
 	}
 
 	httpClient := &http.Client{
-		Transport: retry.NewTransport(&http.Transport{
+		Transport: retry.NewTransport(modctlremote.NewStallTransport(&http.Transport{
 			TLSClientConfig: &tls.Config{
 				InsecureSkipVerify: cfg.Insecure,
 			},
-		}),
+		}, modctlremote.DefaultStallTimeout)),
 	}
 	reg.Client = &auth.Client{
 		Cache:      auth.NewCache(),

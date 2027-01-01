@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"os"
 	"runtime"
+	"time"
 
 	"github.com/sirupsen/logrus"
 	"oras.land/oras-go/v2/registry/remote"
@@ -43,10 +44,12 @@ type client struct {
 	plainHTTP bool
 	insecure  bool
 	proxy     string
+
+	stallTimeout time.Duration
 }
 
 func New(repo string, opts ...Option) (*remote.Repository, error) {
-	client := &client{}
+	client := &client{stallTimeout: DefaultStallTimeout}
 	for _, opt := range opts {
 		opt(client)
 	}
@@ -66,11 +69,12 @@ func New(repo string, opts ...Option) (*remote.Repository, error) {
 		transport.Proxy = http.ProxyURL(proxyURL)
 	}
 
+	roundTripper := NewStallTransport(transport, client.stallTimeout)
 	httpClient := &http.Client{}
 	if client.retry {
-		httpClient.Transport = retry.NewTransport(transport)
+		httpClient.Transport = retry.NewTransport(roundTripper)
 	} else {
-		httpClient.Transport = transport
+		httpClient.Transport = roundTripper
 	}
 
 	repository, err := remote.NewRepository(repo)
@@ -116,6 +120,17 @@ func WithInsecure(insecure bool) Option {
 func WithPlainHTTP(plainHTTP bool) Option {
 	return func(c *client) {
 		c.plainHTTP = plainHTTP
+	}
+}
+
+// WithStallTimeout sets the stall timeout. The stall timeout is the longest
+// time that the transfer of a request body or of a response body can make no
+// progress. The wait for the response header can take 10 stall timeouts.
+// The default is DefaultStallTimeout. A value of 0 or less disables both
+// limits.
+func WithStallTimeout(stallTimeout time.Duration) Option {
+	return func(c *client) {
+		c.stallTimeout = stallTimeout
 	}
 }
 
