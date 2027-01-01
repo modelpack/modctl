@@ -8,3 +8,8 @@ updates:
   directory: "/"
   schedule:
     interval: "weekly"
+  groups:
+    # All steps of a workflow must use the same version of codeql-action.
+    codeql-action:
+      patterns:
+      - "github/codeql-action*"
