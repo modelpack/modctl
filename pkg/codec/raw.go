@@ -50,7 +50,8 @@ func (r *raw) Type() string {
 }
 
 // Encode reads the target file into a reader.
-func (r *raw) Encode(targetFilePath, workDirPath string) (io.Reader, error) {
+// The raw data does not record a file path, so destPath has no effect.
+func (r *raw) Encode(targetFilePath, workDirPath, destPath string) (io.Reader, error) {
 	return os.Open(targetFilePath)
 }
 

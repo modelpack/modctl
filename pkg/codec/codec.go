@@ -40,7 +40,10 @@ type Codec interface {
 	Type() Type
 
 	// Encode encodes the target file into a reader.
-	Encode(targetFilePath, workDirPath string) (io.Reader, error)
+	// destPath is the path of the file in the encoded data, for a codec that
+	// records one. If destPath is empty, the codec uses the path of the target
+	// file relative to workDirPath.
+	Encode(targetFilePath, workDirPath, destPath string) (io.Reader, error)
 
 	// Decode reads the input reader and decodes the data into the output path.
 	Decode(outputDir, filePath string, reader io.Reader, desc ocispec.Descriptor) error

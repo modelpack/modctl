@@ -17,6 +17,7 @@
 package archiver
 
 import (
+	"archive/tar"
 	"bytes"
 	"io"
 	"os"
@@ -36,7 +37,7 @@ func TestTar(t *testing.T) {
 		t.Fatalf("write file error: %v", err)
 	}
 
-	tarReader, err := Tar(filePath, tmpDir)
+	tarReader, err := Tar(filePath, tmpDir, "")
 	if err != nil {
 		t.Fatalf("Tar error: %v", err)
 	}
@@ -63,7 +64,7 @@ func TestUntar(t *testing.T) {
 		t.Fatalf("write file error: %v", err)
 	}
 
-	tarReader, err := Tar(filePath, tmpDir)
+	tarReader, err := Tar(filePath, tmpDir, "")
 	if err != nil {
 		t.Fatalf("Tar error: %v", err)
 	}
@@ -91,5 +92,47 @@ func TestUntar(t *testing.T) {
 
 	if string(data) != "hello" {
 		t.Errorf("expected 'hello', got '%s'", string(data))
+	}
+}
+
+func TestTarDestPath(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	filePath := filepath.Join(tmpDir, "notes", "testfile.txt")
+	if err := os.MkdirAll(filepath.Dir(filePath), 0o755); err != nil {
+		t.Fatalf("mkdir error: %v", err)
+	}
+	if err := os.WriteFile(filePath, []byte("hello"), 0o644); err != nil {
+		t.Fatalf("write file error: %v", err)
+	}
+
+	// The destination path replaces the path relative to the working directory.
+	tarReader, err := Tar(filePath, tmpDir, "docs/testfile.txt")
+	if err != nil {
+		t.Fatalf("Tar error: %v", err)
+	}
+
+	tr := tar.NewReader(tarReader)
+	header, err := tr.Next()
+	if err != nil {
+		t.Fatalf("read tar header error: %v", err)
+	}
+	if header.Name != "docs/testfile.txt" {
+		t.Errorf("expected header name 'docs/testfile.txt', got '%s'", header.Name)
+	}
+	if _, err := tr.Next(); err != io.EOF {
+		t.Errorf("expected only one entry in the archive, got error: %v", err)
+	}
+	if _, err := io.Copy(io.Discard, tarReader); err != nil {
+		t.Fatalf("drain tar error: %v", err)
+	}
+
+	// The destination path is not supported for a directory.
+	tarReader, err = Tar(filepath.Join(tmpDir, "notes"), tmpDir, "docs")
+	if err != nil {
+		t.Fatalf("Tar error: %v", err)
+	}
+	if _, err := io.Copy(io.Discard, tarReader); err == nil {
+		t.Error("expected an error for a directory with a destination path")
 	}
 }

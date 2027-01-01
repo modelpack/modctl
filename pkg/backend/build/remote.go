@@ -73,11 +73,8 @@ func (ro *remoteOutput) OutputLayer(ctx context.Context, mediaType, relPath, des
 	}
 
 	if exist {
-		// In case the reader is from PipeReader, we need to read the whole reader to avoid the pipe being blocked.
-		if _, ok := reader.(*io.PipeReader); ok {
-			io.Copy(io.Discard, reader)
-		}
-
+		// There is no need to read the reader to the end. The builder closes
+		// the reader, and that also stops the goroutine of the tar codec.
 		hooks.OnComplete(relPath, desc)
 		return desc, nil
 	}
