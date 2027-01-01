@@ -25,6 +25,7 @@ import (
 	"time"
 
 	humanize "github.com/dustin/go-humanize"
+	"github.com/mattn/go-runewidth"
 	"github.com/sirupsen/logrus"
 	mpbv8 "github.com/vbauerster/mpb/v8"
 	"github.com/vbauerster/mpb/v8/decor"
@@ -48,11 +49,49 @@ func NormalizePrompt(prompt string) string {
 	return fmt.Sprintf("%s =>", prompt)
 }
 
+// The decorators do not use the width synchronization of mpb
+// (decor.DSyncWidth). If a render follows Progress.Add closely, mpb can
+// render the new bar before the bar is in the synchronization matrix. A
+// synchronized decorator of that bar then waits for a width that never
+// arrives, and the render goroutine waits for that bar. That stops all bars
+// and all callers of Add. The fixed widths below keep the columns aligned
+// and never wait.
+var (
+	// wcMessage is the width config of the message column. The message is
+	// padded by padMsg, so the column needs only the extra space.
+	wcMessage = decor.WC{C: decor.DindentRight | decor.DextraSpace}
+	// wcSize is the width config of the total size column of a spinner.
+	wcSize = decor.WC{W: 8, C: decor.DindentRight}
+	// wcSpeed is the width config of the transfer rate column.
+	wcSpeed = decor.WC{W: 12, C: decor.DindentRight}
+	// wcElapsed is the width config of the elapsed time column of a spinner.
+	wcElapsed = decor.WC{W: 6, C: decor.DindentRight}
+)
+
 // ProgressBar is a progress bar.
 type ProgressBar struct {
 	mu   sync.RWMutex
 	mpb  *mpbv8.Progress
 	bars map[string]*progressBar
+	// msgWidth is the display width of the widest "prompt name" message of
+	// the bars created so far. Each bar pads its message to this width.
+	msgWidth atomic.Int64
+}
+
+// growMsgWidth records the display width of msg if it is the widest so far.
+func (p *ProgressBar) growMsgWidth(msg string) {
+	width := int64(runewidth.StringWidth(msg))
+	for {
+		current := p.msgWidth.Load()
+		if width <= current || p.msgWidth.CompareAndSwap(current, width) {
+			return
+		}
+	}
+}
+
+// padMsg pads msg to the width of the widest message.
+func (p *ProgressBar) padMsg(msg string) string {
+	return runewidth.FillRight(msg, int(p.msgWidth.Load()))
 }
 
 type progressBar struct {
@@ -112,21 +151,23 @@ func (p *ProgressBar) Add(prompt, name string, size int64, reader io.Reader) io.
 		size:      size,
 		startTime: time.Now(),
 	}
-	newBar.msg.Store(fmt.Sprintf("%s %s", prompt, name))
+	msg := fmt.Sprintf("%s %s", prompt, name)
+	newBar.msg.Store(msg)
+	p.growMsgWidth(msg)
 
 	newBar.Bar = p.mpb.New(size,
 		mpbv8.BarStyle(),
 		mpbv8.BarFillerOnComplete("|"),
 		mpbv8.PrependDecorators(
 			decor.Any(func(s decor.Statistics) string {
-				return newBar.msg.Load().(string)
-			}, decor.WCSyncSpaceR),
+				return p.padMsg(newBar.msg.Load().(string))
+			}, wcMessage),
 		),
 		mpbv8.AppendDecorators(
 			decor.OnComplete(decor.Counters(decor.SizeB1000(0), "% .2f / % .2f"), humanize.Bytes(uint64(size))),
-			decor.OnComplete(decor.Name(" | ", decor.WCSyncWidthR), " | "),
+			decor.Name(" | "),
 			decor.OnCompleteMeta(
-				decor.AverageSpeed(decor.SizeB1000(0), "% .2f", decor.WCSyncWidthR),
+				decor.AverageSpeed(decor.SizeB1000(0), "% .2f", wcSpeed),
 				func(_ string) string {
 					duration := time.Since(newBar.startTime).Seconds()
 					return fmt.Sprintf("done(%.1fs)", duration)
@@ -168,7 +209,9 @@ func (p *ProgressBar) Spinner(prompt, name string, size int64) {
 		startTime:     time.Now(),
 		indeterminate: true,
 	}
-	newBar.msg.Store(fmt.Sprintf("%s %s", prompt, name))
+	msg := fmt.Sprintf("%s %s", prompt, name)
+	newBar.msg.Store(msg)
+	p.growMsgWidth(msg)
 
 	// A zero total disables mpb's completion trigger, so the bar keeps
 	// spinning until it is replaced, completed, or aborted.
@@ -176,13 +219,13 @@ func (p *ProgressBar) Spinner(prompt, name string, size int64) {
 		mpbv8.SpinnerStyle(),
 		mpbv8.PrependDecorators(
 			decor.Any(func(_ decor.Statistics) string {
-				return newBar.msg.Load().(string)
-			}, decor.WCSyncSpaceR),
+				return p.padMsg(newBar.msg.Load().(string))
+			}, wcMessage),
 		),
 		mpbv8.AppendDecorators(
-			decor.Name(humanize.Bytes(uint64(size)), decor.WCSyncWidthR),
-			decor.Name(" | ", decor.WCSyncWidthR),
-			decor.Elapsed(decor.ET_STYLE_GO, decor.WCSyncWidthR),
+			decor.Name(humanize.Bytes(uint64(size)), wcSize),
+			decor.Name(" | "),
+			decor.Elapsed(decor.ET_STYLE_GO, wcElapsed),
 		),
 	)
 

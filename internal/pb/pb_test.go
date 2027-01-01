@@ -19,9 +19,12 @@ package pb
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -392,4 +395,82 @@ func TestReset_AfterCompletedPhase(t *testing.T) {
 	n, err = io.Copy(io.Discard, reader2)
 	assert.NoError(t, err)
 	assert.Equal(t, int64(100), n)
+}
+
+// TestConcurrentUse_DoesNotStall replaces, completes and aborts bars from
+// many goroutines, as the pull, push and build workers do. If a decorator
+// uses the width synchronization of mpb, a bar that mpb renders before the
+// bar is in the synchronization matrix waits forever. The render goroutine
+// then waits for that bar, and every caller of Add waits for the render
+// goroutine. The test fails if the workers stop.
+func TestConcurrentUse_DoesNotStall(t *testing.T) {
+	const (
+		workers  = 16
+		names    = 8
+		duration = 3 * time.Second
+		stall    = 20 * time.Second
+	)
+
+	pb := NewProgressBar(io.Discard)
+	payload := make([]byte, 64<<10)
+	deadline := time.Now().Add(duration)
+
+	var ops atomic.Int64
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var wg sync.WaitGroup
+		for w := range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := 0; time.Now().Before(deadline); i++ {
+					name := fmt.Sprintf("sha256:%02d", (w+i)%names)
+					size := int64(len(payload))
+					switch (w*7 + i) % 5 {
+					case 0:
+						r := pb.Add("Pulling blob =>", name, size, bytes.NewReader(payload))
+						_, _ = io.Copy(io.Discard, r)
+					case 1:
+						pb.Spinner("Checking blob =>", name, size)
+					case 2:
+						r := pb.Reset("Pushing blob =>", name, size, bytes.NewReader(payload[:100]))
+						_, _ = io.Copy(io.Discard, r)
+					case 3:
+						pb.Complete(name, "Skipped blob => "+name)
+					case 4:
+						if bar := pb.Get(name); bar != nil {
+							bar.Abort(true)
+						}
+					}
+					ops.Add(1)
+				}
+			}()
+		}
+		wg.Wait()
+		pb.Stop()
+	}()
+
+	last, lastChange := int64(-1), time.Now()
+	for {
+		select {
+		case <-done:
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+
+		if current := ops.Load(); current != last {
+			last, lastChange = current, time.Now()
+			continue
+		}
+
+		if time.Since(lastChange) > stall {
+			buf := make([]byte, 1<<20)
+			n := runtime.Stack(buf, true)
+			t.Fatalf(
+				"workers made no progress for %s after %d operations:\n%s",
+				stall, last, buf[:n],
+			)
+		}
+	}
 }
