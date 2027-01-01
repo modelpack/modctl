@@ -825,18 +825,18 @@ func TestNewModelfileByWorkspace(t *testing.T) {
 			// classified as CODE because they have no extension and are small.
 			name: "tensorflow saved_model directory",
 			setupFiles: map[string]string{
-				"saved_model.pb":                          "",
-				"feature_map":                             "",
-				"tf_signature.txt":                        "",
-				"alps.meta":                               "",
-				"ais-sync.done":                           "",
-				"variables/checkpoint":                    "",
-				"variables/variables.index":               "",
-				"variables/variables.data-00000-of-00002": "",
-				"variables/variables.data-00001-of-00002": "",
-				"checkpoint/checkpoint":                   "",
-				"checkpoint/model.ckpt-756921.index":      "",
-				"checkpoint/model.ckpt-756921.meta":       "",
+				"saved_model.pb":                                   "",
+				"feature_map":                                      "",
+				"tf_signature.txt":                                 "",
+				"alps.meta":                                        "",
+				"ais-sync.done":                                    "",
+				"variables/checkpoint":                             "",
+				"variables/variables.index":                        "",
+				"variables/variables.data-00000-of-00002":          "",
+				"variables/variables.data-00001-of-00002":          "",
+				"checkpoint/checkpoint":                            "",
+				"checkpoint/model.ckpt-756921.index":               "",
+				"checkpoint/model.ckpt-756921.meta":                "",
 				"checkpoint/model.ckpt-756921.data-00000-of-00002": "",
 				"checkpoint/model.ckpt-756921.data-00001-of-00002": "",
 			},
@@ -877,21 +877,21 @@ func TestNewModelfileByWorkspace(t *testing.T) {
 			// directory prefix so pull-side reconstruction restores the full tree.
 			name: "online-learning base plus delta tree",
 			setupFiles: map[string]string{
-				"base/20251202030708/saved_model.pb":                          "",
-				"base/20251202030708/feature_map":                             "",
-				"base/20251202030708/tf_signature.txt":                        "",
-				"base/20251202030708/alps.meta":                               "",
-				"base/20251202030708/ais-sync.done":                           "",
-				"base/20251202030708/variables/checkpoint":                    "",
-				"base/20251202030708/variables/variables.index":               "",
-				"base/20251202030708/variables/variables.data-00000-of-00002": "",
-				"delta/20251202060205/saved_model.pb":                         "",
-				"delta/20251202060205/feature_map":                            "",
-				"delta/20251202060205/tf_signature.txt":                       "",
-				"delta/20251202060205/alps.meta":                              "",
-				"delta/20251202060205/ais-sync.done":                          "",
-				"delta/20251202060205/variables/checkpoint":                   "",
-				"delta/20251202060205/variables/variables.index":              "",
+				"base/20251202030708/saved_model.pb":                           "",
+				"base/20251202030708/feature_map":                              "",
+				"base/20251202030708/tf_signature.txt":                         "",
+				"base/20251202030708/alps.meta":                                "",
+				"base/20251202030708/ais-sync.done":                            "",
+				"base/20251202030708/variables/checkpoint":                     "",
+				"base/20251202030708/variables/variables.index":                "",
+				"base/20251202030708/variables/variables.data-00000-of-00002":  "",
+				"delta/20251202060205/saved_model.pb":                          "",
+				"delta/20251202060205/feature_map":                             "",
+				"delta/20251202060205/tf_signature.txt":                        "",
+				"delta/20251202060205/alps.meta":                               "",
+				"delta/20251202060205/ais-sync.done":                           "",
+				"delta/20251202060205/variables/checkpoint":                    "",
+				"delta/20251202060205/variables/variables.index":               "",
 				"delta/20251202060205/variables/variables.data-00000-of-00002": "",
 			},
 			config: &configmodelfile.GenerateConfig{
@@ -2587,4 +2587,20 @@ func TestNewModelfileByWorkspace_InferFormatSavedModelPbtxt(t *testing.T) {
 	// documented priority order, even though the .pbtxt is not in MODEL.
 	assert.Equal(t, "tensorflow", mf.GetFormat(),
 		"saved_model.pbtxt in any walker bucket must trigger format=tensorflow")
+}
+
+// The workspace scan behind `modelfile generate` uses the same inference as
+// attach: a file whose name says nothing but whose content is a JSON object is
+// a config, not code.
+func TestNewModelfileByWorkspace_ContentSniffedJSONIsConfig(t *testing.T) {
+	workspace := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, "params"), []byte(`{"hidden_size": 768}`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, "main"), []byte("package main\n"), 0o600))
+
+	mf, err := NewModelfileByWorkspace(workspace, &configmodelfile.GenerateConfig{})
+	require.NoError(t, err)
+
+	assert.Contains(t, mf.GetConfigs(), "params", "a nameless JSON document is a config, not code")
+	assert.NotContains(t, mf.GetCodes(), "params")
+	assert.Contains(t, mf.GetCodes(), "main")
 }

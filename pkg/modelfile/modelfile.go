@@ -336,7 +336,7 @@ func (mf *modelfile) generateByWorkspace(config *configmodelfile.GenerateConfig)
 			return fmt.Errorf("workspace exceeds maximum total size limit of %d bytes (%s)", MaxTotalWorkspaceSize, formatBytes(MaxTotalWorkspaceSize))
 		}
 
-		switch InferFileType(filename, info.Size()) {
+		switch InferFileTypeWithContent(path, info) {
 		case FileTypeConfig:
 			mf.config.Add(relPath)
 		case FileTypeModel:
