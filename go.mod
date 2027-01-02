@@ -1,6 +1,6 @@
 module github.com/modelpack/modctl
 
-go 1.25.5
+go 1.26.0
 
 require (
 	d7y.io/api/v2 v2.3.12
@@ -11,7 +11,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/feature/s3/manager v1.23.16
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.114.5
 	github.com/bmatcuk/doublestar/v4 v4.10.7
-	github.com/databricks/databricks-sdk-go v0.183.0
+	github.com/databricks/databricks-sdk-go v0.217.0
 	github.com/distribution/distribution/v3 v3.1.0
 	github.com/distribution/reference v0.6.0
 	github.com/dragonflyoss/model-spec v0.0.6
@@ -153,7 +153,6 @@ require (
 	go.opentelemetry.io/proto/otlp v1.9.0 // indirect
 	go.yaml.in/yaml/v2 v2.4.3 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
-	golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f // indirect
 	golang.org/x/mod v0.38.0 // indirect
 	golang.org/x/net v0.58.0 // indirect
 	golang.org/x/oauth2 v0.36.0 // indirect
