@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 
 	retry "github.com/avast/retry-go/v4"
@@ -319,7 +320,9 @@ func pullAndExtractFromRemote(ctx context.Context, pb *internalpb.ProgressBar, p
 
 	reader := pb.Add(prompt, desc.Digest.String(), desc.Size, tracker.WrapReader(content))
 	hash := sha256.New()
-	reader = io.TeeReader(reader, hash)
+	// A raw file is marked as up-to-date as soon as it is written, so wrong
+	// content has to fail the write, or a retry would skip the file.
+	reader = &digestReader{reader: reader, hash: hash, digest: desc.Digest.String()}
 
 	if err := extractLayer(desc, outputDir, reader); err != nil {
 		if errors.Is(err, codec.ErrAlreadyUpToDate) {
@@ -344,6 +347,27 @@ func pullAndExtractFromRemote(ctx context.Context, pb *internalpb.ProgressBar, p
 	}
 
 	return nil
+}
+
+// digestReader hashes the content it reads and returns an error instead of
+// io.EOF if the content does not match the digest.
+type digestReader struct {
+	reader io.Reader
+	hash   hash.Hash
+	digest string
+}
+
+// Read implements io.Reader.
+func (r *digestReader) Read(p []byte) (int, error) {
+	n, err := r.reader.Read(p)
+	r.hash.Write(p[:n])
+	if err == io.EOF {
+		if verr := validateDigest(r.digest, r.hash.Sum(nil)); verr != nil {
+			return n, verr
+		}
+	}
+
+	return n, err
 }
 
 // validateDigest validates the hash digest whether matches the expected digest.
