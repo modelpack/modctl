@@ -144,6 +144,13 @@ func (r *raw) Decode(outputDir, filePath string, reader io.Reader, desc ocispec.
 	}
 	defer file.Close()
 
+	// The stored digest describes the previous content. Clear it, so that an
+	// incomplete write is never taken for that content. Ignore errors as xattrs
+	// might not be supported on all filesystems.
+	if err := xattr.Set(fullPath, xattr.MakeKey(xattr.KeySha256), nil); err != nil {
+		logrus.Debugf("codec: failed to clear the stored digest of %s: %s", fullPath, err)
+	}
+
 	if _, err := io.Copy(file, reader); err != nil {
 		return err
 	}
